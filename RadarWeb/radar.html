@@ -22,10 +22,10 @@
   </defs></svg>
   <header class="topbar">
     <button class="icon-button sidebar-toggle" id="menu-toggle" aria-label="收起侧边栏" aria-expanded="true"><svg><use href="#i-menu"/></svg></button>
-    <a class="brand" href="/"><svg><use href="#i-radar"/></svg><span>网页雷达</span></a>
+    <a class="brand" href="radar.html"><svg><use href="#i-radar"/></svg><span>网页雷达</span></a>
     <span class="header-divider"></span>
     <span id="header-map">零号大坝</span>
-    <div class="connection-state" id="connection-state" data-state="idle"><span class="status-dot"></span><span id="connection-text" aria-live="polite">未连接房间</span></div>
+    <div class="connection-state" id="connection-state" data-state="local"><span class="status-dot"></span><span id="connection-text" aria-live="polite">本地地图预览</span></div>
     <button class="share-button" id="share-button" disabled><svg><use href="#i-copy"/></svg><span>分享房间</span></button>
   </header>
   <div class="workspace" id="workspace">
@@ -51,12 +51,12 @@
         <div class="section-heading"><h2>视角选择</h2><span id="player-count">0</span></div>
         <div class="player-list" id="player-list"><p class="empty-list">连接后选择发布端或队友</p></div>
       </section>
-      <footer class="sidebar-footer"><span class="status-dot"></span><span id="update-status">等待客户端推送</span></footer>
+      <footer class="sidebar-footer"><span class="status-dot"></span><span id="update-status">离线预览 · 可缩放拖动</span></footer>
     </aside>
     <main class="map-stage" id="map-stage">
       <canvas id="radar" aria-label="实时大地图，可拖动和缩放"></canvas>
       <div class="map-heading"><span class="eyebrow" id="map-mode">地图预览</span><h2 id="map-title">零号大坝</h2><div class="map-counts" id="map-counts"></div></div>
-      <div class="empty-notice" id="empty-notice"><svg><use href="#i-radar"/></svg><span>等待设备连接</span><small>在左侧输入房间号开始观战</small></div>
+      <div class="empty-notice" id="empty-notice" hidden><svg><use href="#i-radar"/></svg><span>等待设备连接</span><small>在左侧输入房间号开始观战</small></div>
       <div class="map-tools" role="group" aria-label="地图操作">
         <button class="icon-button" id="zoom-in" title="放大" aria-label="放大"><svg><use href="#i-plus"/></svg></button>
         <span class="zoom-value" id="zoom-value">100%</span>

@@ -51,7 +51,8 @@ const state = {
   frame: null, previousPlayers: new Map(), receivedAt: 0, interpolationMs: 33,
   width: 0, height: 0, zoom: 1, panX: 0, panY: 0, fit: 1,
   follow: false, selected: "", hits: [], pointers: new Map(), drag: null,
-  lastListAt: 0, lastUiAt: 0, markerSize: 28, viewId: "self"
+  lastListAt: 0, lastUiAt: 0, markerSize: 28, viewId: "self",
+  localMode: false
 };
 
 function setText(id, text) {
@@ -235,23 +236,30 @@ function updateConnection() {
   // 分开之后，短暂空档只会让状态文字轻微变化，画面与缩放不动。
   const live = fresh();
   const shown = renderable();
+  // 内置离线页：没有实时帧时进入「本地地图预览」，不再卡在「正在连接」。
+  // 若 127.0.0.1:4399 数据源可用，openSocket 收到快照后 live 变 true，自动切回实时。
+  const local = state.localMode && !live;
+  const socketOpen = state.socket?.readyState === WebSocket.OPEN;
   let mode = "idle";
   let text = "未连接房间";
   if (state.room) {
-    mode = live ? "live" : state.socket?.readyState === WebSocket.OPEN ? (shown ? "live" : "offline") : "connecting";
+    mode = live ? "live" : local ? "local" : socketOpen ? (shown ? "live" : "offline") : "connecting";
     text = live ? `房间 ${state.room} · 实时`
+      : local ? "本地地图预览"
       : shown ? `房间 ${state.room} · 保持中`
-      : state.socket?.readyState === WebSocket.OPEN ? "等待客户端" : "正在连接";
+      : socketOpen ? "等待客户端" : "正在连接";
   }
   $("connection-state").dataset.state = mode;
   setText("connection-text", text);
-  setText("update-status", live ? "实时数据已同步" : shown ? "数据暂时中断，保持当前画面" : state.room ? "等待客户端推送" : "等待连接房间");
+  setText("update-status", live ? "实时数据已同步"
+    : local ? (socketOpen ? "离线预览 · 等待数据推送" : "离线预览 · 可缩放拖动")
+    : shown ? "数据暂时中断，保持当前画面" : state.room ? "等待客户端推送" : "等待连接房间");
   setText("map-mode", live ? "实时地图" : "地图预览");
   const matched = state.map && (state.frame?.mapId === state.map.id || state.frame?.mapId === "unknown");
   const projectable = matched && resolveTransform(state.frame, state.map);
   const notice = $("empty-notice");
-  // 有可渲染数据就不弹提示层，避免每次抖动闪一下"等待客户端"
-  notice.hidden = Boolean(shown && projectable);
+  // 本地预览直接可用，不弹「等待客户端数据」遮罩
+  notice.hidden = Boolean(local || (shown && projectable));
   if (!notice.hidden) {
     const title = !shown ? "等待客户端数据" : !matched ? "等待地图信息" : "等待地图坐标";
     const detail = !shown ? "正在等待客户端更新" : !matched ? "正在等待当前地图信息" : "世界原点有效后将自动显示";
@@ -383,6 +391,9 @@ function openSocket() {
   socket.onclose = () => {
     if (socket !== state.socket || state.closed) return;
     state.publisherOnline = false;
+    // 内置离线页连不上数据源时不要无限重连：探测若干次后停下来，
+    // 需要时点击状态栏的「重新连接」再试（数据源随时可上线）。
+    if (state.localMode && state.reconnectAttempt >= 8) return;
     const delay = Math.min(10000, 1000 * 2 ** state.reconnectAttempt++);
     state.reconnectTimer = setTimeout(openSocket, delay);
   };
@@ -737,9 +748,22 @@ $("share-button").addEventListener("click", async () => {
 new ResizeObserver(resize).observe(stage);
 window.addEventListener("beforeunload", disconnect);
 
+// 内置离线页：点状态栏可重新探测数据源，127.0.0.1:4399 上线后即可接入实时数据
+window.__radarReconnect = () => {
+  clearTimeout(state.reconnectTimer);
+  try { state.socket?.close(); } catch { }
+  state.socket = null;
+  state.closed = false;
+  state.reconnectAttempt = 0;
+  openSocket();
+  toast("正在重新连接数据源");
+};
+$("connection-state").addEventListener("click", () => { if (state.localMode) window.__radarReconnect(); });
+
 (function bootLocalRadar() {
   try {
     state.csrfToken = "local";
+    state.localMode = true;
     state.maps = [{"id":"Dam_Iris","name":"零号大坝","image":"maps/lhdb.jpg","center":{"x":358155.688,"y":-750191.75},"extent":{"x":81086.305,"y":80988.5},"rotationType":0},{"id":"Forrest","name":"长弓溪谷","image":"maps/cgxg.jpg","center":{"x":330551.75,"y":-639913.875},"extent":{"x":112800,"y":112800},"rotationType":1},{"id":"Brakkesh","name":"巴克什","image":"maps/bks.jpg","center":{"x":380000,"y":-456000},"extent":{"x":60000,"y":60000},"rotationType":0},{"id":"Spacecenter","name":"航天基地","image":"maps/htjd.jpg","center":{"x":669337,"y":-446449.75},"extent":{"x":65442.871,"y":65442.871},"rotationType":0},{"id":"Tide","name":"潮汐监狱","image":"maps/cxjy.jpg","center":{"x":50383.465,"y":-51155.902},"extent":{"x":36596.422,"y":36596.422},"rotationType":0},{"id":"AZ-5","name":"AZ3 核电站","image":"maps/az3.jpg","center":{"x":197518.906,"y":-204814.047},"extent":{"x":80999.18,"y":80831.398},"rotationType":2}];
     setMap();
     connect("646169");

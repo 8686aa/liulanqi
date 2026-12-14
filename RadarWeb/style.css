@@ -133,6 +133,14 @@ svg {
 .connection-state[data-state=offline] .status-dot {
   background:#e08c79
 }
+.connection-state[data-state=local] {
+  color:#9fb4bb;
+  cursor:pointer
+}
+.connection-state[data-state=local] .status-dot {
+  background:#65e5bb;
+  box-shadow:0 0 8px #65e5bb55
+}
 .share-button {
   display:flex;
   align-items:center;
