@@ -7,8 +7,8 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - iBrowser
-    resources:
-      # 蓝色文件夹引用：保留 maps/ 子目录，供自定义 scheme 按原站路径读取
+      # 蓝色文件夹引用：整站原样复制进 bundle，保留 maps/ 子目录，
+      # 供自定义 scheme 按 /style.css、/maps/*.jpg 等原站路径读取
       - path: RadarWeb
         type: folder
     settings:
