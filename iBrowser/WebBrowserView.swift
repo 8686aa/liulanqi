@@ -155,7 +155,16 @@ struct WebViewRepresentable: UIViewRepresentable {
         }
 
         model.webView = webView
-        model.load(url)
+        if LocalRadar.isLocal(url) {
+            // 先向原服务器握手注入 radar-access cookie，再加载内置页；
+            // 页面里的 WebSocket 升级才能通过服务端授权拿到实时数据。
+            // 握手超时/服务器不在也照常加载，自动回退离线地图预览。
+            LocalRadar.handshake { _ in
+                model.load(url)
+            }
+        } else {
+            model.load(url)
+        }
         return webView
     }
 

@@ -8,6 +8,7 @@ struct UrlEntryView: View {
     @State private var currentURL: URL?
     @State private var showError = false
     @State private var errorText = ""
+    @State private var serverHost: String = LocalRadar.serverHost
     @FocusState private var focused: Bool
 
     private let bg = Color(red: 0.99, green: 0.99, blue: 0.99)
@@ -100,9 +101,43 @@ struct UrlEntryView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Text("页面已内置 · 无需连接服务器")
-                        .font(.system(size: 12))
-                        .foregroundStyle(textSecondary)
+                    VStack(spacing: 8) {
+                        Text("数据服务器（原 4399 服务）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        HStack(spacing: 8) {
+                            TextField("192.168.1.3:4399", text: $serverHost)
+                                .font(.system(size: 13))
+                                .foregroundStyle(textPrimary)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                                .padding(.horizontal, 12)
+                                .frame(height: 40)
+                                .background(fieldBG)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            Button {
+                                LocalRadar.serverHost = serverHost
+                                focused = false
+                            } label: {
+                                Text("保存")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 56, height: 40)
+                                    .background(textPrimary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Text("内置离线页面 · 自动接入上方服务器获取实时数据")
+                            .font(.system(size: 11))
+                            .foregroundStyle(textSecondary)
+                    }
+                    .padding(.top, 6)
                 }
                 .padding(.horizontal, 28)
 

@@ -3,9 +3,82 @@ import WebKit
 
 /// 内置「网页雷达」离线站点：
 /// RadarWeb/ 整站（HTML/CSS/JS/地图图片）以 folder reference 打进 bundle，
-/// 用 loadFileURL 直接从本地加载，不依赖自定义 scheme，也不需要 127.0.0.1:4399 服务器。
+/// 用 loadFileURL 直接从本地加载，不依赖自定义 scheme，离线也能看图；
+/// 同时会向原服务器握手拿 cookie，接入 /ws/view 实时数据。
 enum LocalRadar {
     static let room = "646169"
+
+    /// 原服务器（radar-mirror）地址。默认写本机局域网地址，可在首页「数据服务器」处修改。
+    static let defaultServerHost = "192.168.1.3:4399"
+    private static let serverKey = "radar.serverHost"
+
+    static var serverHost: String {
+        get {
+            let value = UserDefaults.standard.string(forKey: serverKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? defaultServerHost : value
+        }
+        set { UserDefaults.standard.set(newValue, forKey: serverKey) }
+    }
+
+    /// 规范化成 host[:port]，允许用户输入带 http:// 或路径的完整地址
+    static func normalizedHost(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = value.range(of: "://") { value = String(value[range.upperBound...]) }
+        if let first = value.split(separator: "/").first { value = String(first) }
+        return value
+    }
+
+    /// 在文档起始注入服务器地址，供 compatScript 的 WebSocket 重写使用
+    static var serverConfigScript: String {
+        let host = normalizedHost(serverHost)
+        let safe = host.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == ":" || $0 == "-" }
+        return "window.__RADAR_SERVER__=\"\(safe)\";window.__RADAR_ROOM__=\"\(room)\";"
+    }
+
+    /// 向原服务器握手并注入会话 cookie。
+    /// 服务端 GET /radar?room=xxx 在无会话时会自动用房间号登录并下发 radar-access cookie，
+    /// /ws/view 的 WebSocket 升级正是凭这个 cookie 授权。
+    static func handshake(completion: @escaping (Bool) -> Void) {
+        let host = normalizedHost(serverHost)
+        guard !host.isEmpty, let url = URL(string: "http://\(host)/radar?room=\(room)") else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 6
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieAcceptPolicy = .always
+        let session = URLSession(configuration: configuration,
+                                 delegate: NoRedirectDelegate(),
+                                 delegateQueue: nil)
+        let finish: (Bool) -> Void = { ok in
+            session.finishTasksAndInvalidate()
+            DispatchQueue.main.async { completion(ok) }
+        }
+
+        let task = session.dataTask(with: request) { _, response, error in
+            guard error == nil,
+                  let http = response as? HTTPURLResponse,
+                  (200...399).contains(http.statusCode),
+                  let raw = http.value(forHeaderField: "Set-Cookie")
+            else {
+                finish(false)
+                return
+            }
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": raw], for: url)
+            guard let cookie = cookies.first(where: { $0.name == "radar-access" }) else {
+                finish(false)
+                return
+            }
+            WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie) {
+                finish(true)
+            }
+        }
+        task.resume()
+    }
 
     /// bundle 内的入口 HTML
     static var startURL: URL? {
@@ -81,14 +154,16 @@ enum LocalRadar {
 
   /* ---- 2. WebSocket 重写 ----
      离线页 location.host 为空，原站会拼出 ws:///ws/view?room=...。
-     若本机中转服务在跑就接到 127.0.0.1:4399 拿实时数据；
-     不在跑时 onerror/onclose 静默重连，不影响离线地图浏览。 */
+     改接到原服务器（__RADAR_SERVER__，默认 192.168.1.3:4399），
+     握手前 Swift 侧已注入 radar-access cookie，升级即可通过服务端授权拿实时数据；
+     服务器不在时 onerror/onclose 静默重连，自动回退离线地图预览。 */
   var NativeWS = window.WebSocket;
+  var SERVER = window.__RADAR_SERVER__ || '127.0.0.1:4399';
   if (NativeWS) {
     function LocalWS(url, protocols) {
       var target = String(url)
-        .replace(/^ws(s?):\/\/localhost(?:[/:?]|$)/, 'ws$1://127.0.0.1:4399/')
-        .replace(/^ws(s?):\/\/\//, 'ws$1://127.0.0.1:4399/');
+        .replace(/^ws(s?):\/\/localhost(?:[/:?]|$)/, 'ws$1://' + SERVER + '/')
+        .replace(/^ws(s?):\/\/\//, 'ws$1://' + SERVER + '/');
       return new NativeWS(target, protocols);
     }
     LocalWS.CONNECTING = 0;
@@ -111,9 +186,26 @@ enum LocalRadar {
 """#
 }
 
+/// 阻止跟随 302，才能直接读到服务端下发 radar-access 的那次响应头
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 extension WKWebViewConfiguration {
     /// 仅对内置页面注入兼容脚本，避免影响普通网页
     func applyLocalRadarSupport() {
+        // 地址配置必须先于兼容脚本注入
+        userContentController.addUserScript(
+            WKUserScript(source: LocalRadar.serverConfigScript,
+                         injectionTime: .atDocumentStart,
+                         forMainFrameOnly: true)
+        )
         userContentController.addUserScript(
             WKUserScript(source: LocalRadar.compatScript,
                          injectionTime: .atDocumentStart,
