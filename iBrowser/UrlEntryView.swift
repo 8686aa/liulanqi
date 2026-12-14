@@ -127,7 +127,12 @@ struct UrlEntryView: View {
 
     private func openLocalRadar() {
         focused = false
-        currentURL = LocalRadar.startURL
+        guard let url = LocalRadar.startURL else {
+            errorText = "内置页面资源缺失，请重新安装应用"
+            showError = true
+            return
+        }
+        currentURL = url
         showBrowser = true
     }
 

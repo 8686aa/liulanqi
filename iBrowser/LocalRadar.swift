@@ -2,19 +2,23 @@ import Foundation
 import WebKit
 
 /// 内置「网页雷达」离线站点：
-/// 用自定义 URL scheme 把 RadarWeb/ 整站（HTML/CSS/JS/地图图片）从 App bundle 里提供出来，
-/// 从而脱离 127.0.0.1:4399 服务器也能打开。
+/// RadarWeb/ 整站（HTML/CSS/JS/地图图片）以 folder reference 打进 bundle，
+/// 用 loadFileURL 直接从本地加载，不依赖自定义 scheme，也不需要 127.0.0.1:4399 服务器。
 enum LocalRadar {
-    static let scheme = "radar"
-    static let host = "localhost"
     static let room = "646169"
 
-    static var startURL: URL {
-        URL(string: "\(scheme)://\(host)/radar?room=\(room)")!
+    /// bundle 内的入口 HTML
+    static var startURL: URL? {
+        let fm = FileManager.default
+        if let candidate = Bundle.main.resourceURL?.appendingPathComponent("RadarWeb/radar.html"),
+           fm.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+        return Bundle.main.url(forResource: "radar", withExtension: "html", subdirectory: "RadarWeb")
     }
 
     static func isLocal(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == scheme
+        url.isFileURL
     }
 
     /// 页面级兼容层：让 WKWebView 支持原站的 element.requestFullscreen()
@@ -43,8 +47,8 @@ enum LocalRadar {
       (document.head || document.documentElement || document).appendChild(s);
     } catch (e) {}
   }
-  addStyle();
-  document.addEventListener('DOMContentLoaded', addStyle);
+  try { addStyle(); } catch (e) {}
+  try { document.addEventListener('DOMContentLoaded', addStyle); } catch (e) {}
 
   function emit() {
     try { document.dispatchEvent(new Event('fullscreenchange')); } catch (e) {}
@@ -55,16 +59,18 @@ enum LocalRadar {
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: function () { return fsEl; } });
     Object.defineProperty(document, 'webkitFullscreenElement', { configurable: true, get: function () { return fsEl; } });
   } catch (e) {}
-  Element.prototype.requestFullscreen = function () {
-    if (fsEl && fsEl !== this) { try { document.exitFullscreen(); } catch (e) {} }
-    fsEl = this;
-    this.classList.add(FS_CLASS);
-    addStyle();
-    emit();
-    setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60);
-    return Promise.resolve();
-  };
-  Element.prototype.webkitRequestFullscreen = Element.prototype.requestFullscreen;
+  if (typeof Element !== 'undefined') {
+    Element.prototype.requestFullscreen = function () {
+      if (fsEl && fsEl !== this) { try { document.exitFullscreen(); } catch (e) {} }
+      fsEl = this;
+      this.classList.add(FS_CLASS);
+      addStyle();
+      emit();
+      setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 60);
+      return Promise.resolve();
+    };
+    Element.prototype.webkitRequestFullscreen = Element.prototype.requestFullscreen;
+  }
   document.exitFullscreen = function () {
     if (fsEl) { fsEl.classList.remove(FS_CLASS); fsEl = null; }
     emit();
@@ -74,7 +80,7 @@ enum LocalRadar {
   document.webkitExitFullscreen = document.exitFullscreen;
 
   /* ---- 2. WebSocket 重写 ----
-     原站用 location.host 拼 ws 地址，自定义 scheme 下得到 ws://localhost/...。
+     离线页 location.host 为空，原站会拼出 ws:///ws/view?room=...。
      若本机中转服务在跑就接到 127.0.0.1:4399 拿实时数据；
      不在跑时 onerror/onclose 静默重连，不影响离线地图浏览。 */
   var NativeWS = window.WebSocket;
@@ -93,96 +99,21 @@ enum LocalRadar {
     try { window.WebSocket = LocalWS; } catch (e) {}
   }
 
-  /* ---- 3. history 兼容：自定义 scheme 下绝对路径 replaceState 可能抛错 ---- */
-  var origReplace = history.replaceState;
-  history.replaceState = function (s, t, u) {
-    try { return origReplace.call(history, s, t, u); }
-    catch (e) { try { return origReplace.call(history, s, t, String(u || '').replace(/^\//, '')); } catch (e2) {} }
-  };
+  /* ---- 3. history 兼容：file:// 下绝对路径 replaceState 可能抛错 ---- */
+  try {
+    var origReplace = history.replaceState;
+    history.replaceState = function (s, t, u) {
+      try { return origReplace.call(history, s, t, u); }
+      catch (e) { try { return origReplace.call(history, s, t, String(u || '').replace(/^\//, '')); } catch (e2) {} }
+    };
+  } catch (e) {}
 })();
 """#
 }
 
-/// 把 bundle 内的 RadarWeb/ 目录映射成 radar://localhost/ 站点
-final class LocalRadarSchemeHandler: NSObject, WKURLSchemeHandler {
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url else {
-            urlSchemeTask.didFailWithError(URLError(.badURL))
-            return
-        }
-        let (data, mime) = payload(for: url)
-        let body = data ?? Data()
-        let contentType = (mime.hasPrefix("text/") || mime == "application/json") ? "\(mime); charset=utf-8" : mime
-        // 带 CORS 头，保证页面内 fetch('/api/session')、ES module import 都能取到资源
-        let headers = [
-            "Content-Type": contentType,
-            "Content-Length": "\(body.count)",
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-cache"
-        ]
-        let response: URLResponse = HTTPURLResponse(url: url,
-                                                    statusCode: data == nil ? 404 : 200,
-                                                    httpVersion: "HTTP/1.1",
-                                                    headerFields: headers)
-            ?? URLResponse(url: url, mimeType: mime,
-                           expectedContentLength: body.count, textEncodingName: nil)
-        urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(body)
-        urlSchemeTask.didFinish()
-    }
-
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-
-    private func payload(for url: URL) -> (Data?, String) {
-        switch url.path {
-        case "/api/session":
-            // 原站 /api/session 返回 { room, csrfToken }，这里直接给本地房间
-            return ("{\"room\":\"\(LocalRadar.room)\",\"csrfToken\":\"local\"}".data(using: .utf8), "application/json")
-        case "/api/maps":
-            return (resource("maps.json"), "application/json")
-        case "/auth/logout":
-            return ("{}".data(using: .utf8), "application/json")
-        case "", "/", "/radar", "/radar.html":
-            return (resource("radar.html"), "text/html")
-        default:
-            let name = String(url.path.dropFirst())
-            return (resource(name), mime(for: name))
-        }
-    }
-
-    private func resource(_ relative: String) -> Data? {
-        guard let root else { return nil }
-        return try? Data(contentsOf: root.appendingPathComponent(relative))
-    }
-
-    /// RadarWeb 在 XcodeGen 里以 folder reference 打包，保留 maps/ 子目录
-    private var root: URL? {
-        let fm = FileManager.default
-        if let candidate = Bundle.main.resourceURL?.appendingPathComponent("RadarWeb", isDirectory: true),
-           fm.fileExists(atPath: candidate.appendingPathComponent("maps.json").path) {
-            return candidate
-        }
-        return Bundle.main.url(forResource: "radar", withExtension: "html")?.deletingLastPathComponent()
-    }
-
-    private func mime(for name: String) -> String {
-        switch (name as NSString).pathExtension.lowercased() {
-        case "html", "htm": return "text/html"
-        case "css":         return "text/css"
-        case "js", "mjs":   return "application/javascript"
-        case "json":        return "application/json"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "png":         return "image/png"
-        case "svg":         return "image/svg+xml"
-        default:            return "application/octet-stream"
-        }
-    }
-}
-
 extension WKWebViewConfiguration {
-    /// 仅对内置页面启用，避免影响普通网页
+    /// 仅对内置页面注入兼容脚本，避免影响普通网页
     func applyLocalRadarSupport() {
-        setURLSchemeHandler(LocalRadarSchemeHandler(), forURLScheme: LocalRadar.scheme)
         userContentController.addUserScript(
             WKUserScript(source: LocalRadar.compatScript,
                          injectionTime: .atDocumentStart,

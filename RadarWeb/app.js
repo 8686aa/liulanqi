@@ -1,4 +1,44 @@
-import { resolveTransform, projectWorld, projectHeading, distanceMeters } from "/geometry.js";
+// ---- geometry.js (inlined, no ES module) ----
+const pointOf = value => value && Number.isFinite(value.x) && Number.isFinite(value.y);
+
+function resolveTransform(frame, map) {
+  if (!frame || !map) return null;
+  const supplied = frame.mapTransform;
+  const transform = supplied?.version === 1 ? supplied : frame.worldOriginValid ? {
+    origin: frame.worldOrigin,
+    center: map.center,
+    extent: map.extent,
+    rotationType: map.rotationType
+  } : null;
+  if (!transform || !pointOf(transform.origin) || !pointOf(transform.center) || !pointOf(transform.extent) ||
+      transform.extent.x <= 1 || transform.extent.y <= 1 || ![0, 1, 2].includes(transform.rotationType)) return null;
+  return transform;
+}
+
+function projectWorld(position, transform) {
+  if (!pointOf(position) || !transform) return null;
+  let u = .5 + (position.x + transform.origin.x - transform.center.x) / (2 * transform.extent.x);
+  let v = .5 + (position.y + transform.origin.y - transform.center.y) / (2 * transform.extent.y);
+  if (transform.rotationType === 1) [u, v] = [1 - v, u];
+  if (transform.rotationType === 2) [u, v] = [v, 1 - u];
+  return { u, v };
+}
+
+function projectHeading(degrees, transform) {
+  const radians = Number.isFinite(degrees) ? degrees * Math.PI / 180 : 0;
+  let x = Math.cos(radians) / transform.extent.x;
+  let y = Math.sin(radians) / transform.extent.y;
+  if (transform.rotationType === 1) [x, y] = [-y, x];
+  if (transform.rotationType === 2) [x, y] = [y, -x];
+  return Math.atan2(y, x);
+}
+
+function distanceMeters(a, b) {
+  if (!pointOf(a) || !pointOf(b)) return 0;
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0)) / 100;
+}
+
+// ---- app.js (offline build) ----
 
 const $ = id => document.getElementById(id);
 const canvas = $("radar");
@@ -359,7 +399,7 @@ function connect(room) {
   setText("room-code", room);
   $("share-button").disabled = false;
   // 房间号写进 URL 并留存到本地：刷新、复制链接、服务重启后都能自动回到同一房间
-  history.replaceState(null, "", `/radar?room=${encodeURIComponent(room)}`);
+  try { history.replaceState(null, "", `?room=${encodeURIComponent(room)}`); } catch (e) {}
   try { localStorage.setItem("radar.room", room); } catch { }
   restoreView(room);
   if (matchMedia("(max-width:760px)").matches) {
@@ -649,10 +689,8 @@ canvas.addEventListener("dblclick", event => {
 
 $("logout-button").addEventListener("click", async () => {
   try {
-    const response = await fetch("/auth/logout", { method: "POST", headers: { RequestVerificationToken: state.csrfToken } });
-    if (!response.ok) throw new Error();
     disconnect();
-    location.href = "/";
+    toast("已退出房间");
   } catch { toast("退出失败，请重试"); }
 });
 for (const name of ["show-teammates", "show-enemies", "show-labels"]) $(name).addEventListener("change", updateList);
@@ -692,29 +730,21 @@ function setSidebar(open) {
 }
 $("menu-toggle").addEventListener("click", () => setSidebar($("sidebar").classList.contains("closed")));
 $("share-button").addEventListener("click", async () => {
-  const invitation = `${location.origin}/radar?room=${encodeURIComponent(state.room)}`;
+  const invitation = `radar://localhost/radar?room=${encodeURIComponent(state.room)}`;
   try { await navigator.clipboard.writeText(invitation); toast("房间链接已复制"); }
   catch { window.prompt("复制房间链接", invitation); }
 });
 new ResizeObserver(resize).observe(stage);
 window.addEventListener("beforeunload", disconnect);
 
-try {
-  const auth = await fetch("/api/session");
-  if (!auth.ok) {
-    // 会话失效（服务重启 / cookie 过期）：带着房间号回登录页，由服务端自动重验
-    const room = new URLSearchParams(location.search).get("room") || (() => {
-      try { return localStorage.getItem("radar.room") || ""; } catch { return ""; }
-    })();
-    location.replace(room && /^\d{6}$/.test(room) ? `/?room=${encodeURIComponent(room)}` : "/");
-    throw new Error();
+(function bootLocalRadar() {
+  try {
+    state.csrfToken = "local";
+    state.maps = [{"id":"Dam_Iris","name":"零号大坝","image":"maps/lhdb.jpg","center":{"x":358155.688,"y":-750191.75},"extent":{"x":81086.305,"y":80988.5},"rotationType":0},{"id":"Forrest","name":"长弓溪谷","image":"maps/cgxg.jpg","center":{"x":330551.75,"y":-639913.875},"extent":{"x":112800,"y":112800},"rotationType":1},{"id":"Brakkesh","name":"巴克什","image":"maps/bks.jpg","center":{"x":380000,"y":-456000},"extent":{"x":60000,"y":60000},"rotationType":0},{"id":"Spacecenter","name":"航天基地","image":"maps/htjd.jpg","center":{"x":669337,"y":-446449.75},"extent":{"x":65442.871,"y":65442.871},"rotationType":0},{"id":"Tide","name":"潮汐监狱","image":"maps/cxjy.jpg","center":{"x":50383.465,"y":-51155.902},"extent":{"x":36596.422,"y":36596.422},"rotationType":0},{"id":"AZ-5","name":"AZ3 核电站","image":"maps/az3.jpg","center":{"x":197518.906,"y":-204814.047},"extent":{"x":80999.18,"y":80831.398},"rotationType":2}];
+    setMap();
+    connect("646169");
+    requestAnimationFrame(draw);
+  } catch (e) {
+    toast("初始化失败：" + (e && e.message ? e.message : e));
   }
-  const session = await auth.json();
-  state.csrfToken = session.csrfToken;
-  const response = await fetch("/api/maps");
-  if (!response.ok) throw new Error();
-  state.maps = await response.json();
-  setMap();
-  connect(session.room);
-  requestAnimationFrame(draw);
-} catch { toast("页面已过期，正在重新验证"); }
+})();

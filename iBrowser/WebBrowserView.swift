@@ -14,6 +14,7 @@ struct WebBrowserView: View {
     @StateObject private var model = WebViewModel()
     @State private var progress: Double = 0
     @State private var isLoading = true
+    @State private var loadError: String?
 
     private let trackGray = Color(red: 0.898, green: 0.898, blue: 0.906)
     private let barGray = Color(red: 0.42, green: 0.42, blue: 0.44)
@@ -45,6 +46,24 @@ struct WebBrowserView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .animation(.easeInOut(duration: 0.25), value: progress)
 
+                if let loadError {
+                    VStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Color(red: 0.56, green: 0.56, blue: 0.58))
+                        Text("页面加载失败")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Color(red: 0.11, green: 0.11, blue: 0.12))
+                        Text(loadError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(red: 0.56, green: 0.56, blue: 0.58))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 36)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(red: 0.99, green: 0.99, blue: 0.99))
+                }
+
                 floatingBackButton
                     .padding(.trailing, 14 + geo.safeAreaInsets.trailing)
                     .padding(.top, geo.safeAreaInsets.top + 14)
@@ -58,6 +77,9 @@ struct WebBrowserView: View {
             }
             model.onLoadingChanged = { loading in
                 isLoading = loading
+            }
+            model.onError = { message in
+                loadError = message
             }
         }
         .onDisappear {
@@ -179,6 +201,7 @@ struct WebViewRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.model.onLoadingChanged?(false)
             parent.model.onProgress?(1.0)
+            parent.model.onError?(nil)
             lockPageZoom(on: webView)
         }
 
@@ -217,10 +240,19 @@ struct WebViewRepresentable: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             parent.model.onLoadingChanged?(false)
+            parent.model.onError?(error.localizedDescription)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             parent.model.onLoadingChanged?(false)
+            parent.model.onError?(error.localizedDescription)
+        }
+
+        /// 显式放行，避免自定义/本地导航被默认策略拦掉
+        func webView(_ webView: WKWebView,
+                     decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(.allow)
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -245,6 +277,7 @@ final class WebViewModel: NSObject, ObservableObject {
     weak var webView: WKWebView?
     var onProgress: ((Double) -> Void)?
     var onLoadingChanged: ((Bool) -> Void)?
+    var onError: ((String?) -> Void)?
     private var observation: NSKeyValueObservation?
 
     func load(_ url: URL) {
@@ -254,6 +287,11 @@ final class WebViewModel: NSObject, ObservableObject {
                 self?.onProgress?(wv.estimatedProgress)
             }
         }
-        webView.load(URLRequest(url: url))
+        if url.isFileURL {
+            // 内置站点：授予整个 RadarWeb 目录读取权限，CSS/JS/地图图片才能加载
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            webView.load(URLRequest(url: url))
+        }
     }
 }
