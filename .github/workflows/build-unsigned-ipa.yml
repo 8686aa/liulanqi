@@ -28,8 +28,18 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          xcodegen generate --spec project.yml
-          echo "=== generated files ==="
+          set +e
+          xcodegen generate --spec project.yml 2>&1 | tee "$RUNNER_TEMP/xcodegen.log"
+          GEN_EXIT=${PIPESTATUS[0]}
+          echo "xcodegen exit: $GEN_EXIT"
+          echo "### XcodeGen 输出" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 "$RUNNER_TEMP/xcodegen.log" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ $GEN_EXIT -ne 0 ]; then
+            exit $GEN_EXIT
+          fi
+          echo "=== generated ==="
           ls -la
           xcodebuild -list -project iBrowser.xcodeproj
 
