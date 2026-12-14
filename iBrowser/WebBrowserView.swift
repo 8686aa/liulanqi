@@ -20,7 +20,7 @@ struct WebBrowserView: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topTrailing) {
                 WebViewRepresentable(model: model, url: url)
                     .ignoresSafeArea()
                     .statusBarHidden(true)
@@ -42,10 +42,11 @@ struct WebBrowserView: View {
                     }
                     Spacer()
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .animation(.easeInOut(duration: 0.25), value: progress)
 
                 floatingBackButton
-                    .padding(.leading, 14)
+                    .padding(.trailing, 14 + geo.safeAreaInsets.trailing)
                     .padding(.top, geo.safeAreaInsets.top + 14)
             }
         }
@@ -93,6 +94,10 @@ struct WebViewRepresentable: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        // 内置离线站点：注册自定义 scheme 资源服务 + 全屏兼容脚本
+        if LocalRadar.isLocal(url) {
+            config.applyLocalRadarSupport()
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -116,13 +121,16 @@ struct WebViewRepresentable: UIViewRepresentable {
                 gesture.isEnabled = false
             }
         }
-        // 自定义双击手势：只用来吞掉双击，不产生任何动作
-        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap))
-        doubleTap.numberOfTapsRequired = 2
-        doubleTap.cancelsTouchesInView = false
-        doubleTap.delaysTouchesEnded = false
-        doubleTap.delegate = context.coordinator
-        webView.addGestureRecognizer(doubleTap)
+        // 自定义双击手势：吞掉普通网页的双击缩放。
+        // 内置雷达页需要 canvas 的 dblclick 放大，故不添加（scrollView 的缩放手势上面已禁用）。
+        if !LocalRadar.isLocal(url) {
+            let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap))
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.cancelsTouchesInView = false
+            doubleTap.delaysTouchesEnded = false
+            doubleTap.delegate = context.coordinator
+            webView.addGestureRecognizer(doubleTap)
+        }
 
         model.webView = webView
         model.load(url)
@@ -174,13 +182,21 @@ struct WebViewRepresentable: UIViewRepresentable {
             lockPageZoom(on: webView)
         }
 
-        /// 页面级兜底：把 viewport 锁死为不可缩放，并屏蔽双击缩放/双指缩放
+        /// 页面级兜底：锁死 viewport；普通网页额外屏蔽双击/多指缩放
         private func lockPageZoom(on webView: WKWebView) {
-            let js = """
+            let viewport = """
             (function(){
                 var m = document.querySelector('meta[name=viewport]');
                 if(!m){ m = document.createElement('meta'); m.name = 'viewport'; (document.head || document.documentElement).appendChild(m); }
-                m.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no');
+                m.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover');
+            })();
+            """
+            webView.evaluateJavaScript(viewport, completionHandler: nil)
+
+            // 内置雷达页依赖 canvas 自身的双击放大 / 双指缩放，不能拦截触摸事件
+            guard !LocalRadar.isLocal(parent.url) else { return }
+            let js = """
+            (function(){
                 document.documentElement.style.webkitTouchCallout = 'none';
                 document.documentElement.style.webkitUserSelect = 'none';
                 document.addEventListener('gesturestart', function(e){ e.preventDefault(); }, false);

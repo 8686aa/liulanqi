@@ -7,6 +7,10 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - iBrowser
+    resources:
+      # 蓝色文件夹引用：保留 maps/ 子目录，供自定义 scheme 按原站路径读取
+      - path: RadarWeb
+        type: folder
     settings:
       base:
         INFOPLIST_FILE: iBrowser/Info.plist

@@ -80,6 +80,29 @@ struct UrlEntryView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canOpen)
+
+                    Button(action: openLocalRadar) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.system(size: 15))
+                            Text("打开内置雷达")
+                                .font(.system(size: 15, weight: .medium))
+                        }
+                        .foregroundStyle(textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(fieldBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(lineGray, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Text("页面已内置 · 无需连接服务器")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textSecondary)
                 }
                 .padding(.horizontal, 28)
 
@@ -100,6 +123,12 @@ struct UrlEntryView: View {
 
     private var canOpen: Bool {
         !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func openLocalRadar() {
+        focused = false
+        currentURL = LocalRadar.startURL
+        showBrowser = true
     }
 
     private func open() {
