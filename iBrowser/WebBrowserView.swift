@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import Combine
+import UIKit
 
 /// 页面 2：全屏 WKWebView 浏览页面
 /// - 全屏显示，隐藏状态栏与导航栏
@@ -18,35 +19,37 @@ struct WebBrowserView: View {
     private let barGray = Color(red: 0.42, green: 0.42, blue: 0.44)
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            WebViewRepresentable(model: model, url: url)
-                .ignoresSafeArea()
-                .statusBarHidden(true)
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                WebViewRepresentable(model: model, url: url)
+                    .ignoresSafeArea()
+                    .statusBarHidden(true)
 
-            VStack(spacing: 0) {
-                if isLoading && progress < 1 {
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(trackGray)
-                            .frame(height: 2)
-                        GeometryReader { geo in
+                VStack(spacing: 0) {
+                    if isLoading && progress < 1 {
+                        ZStack(alignment: .leading) {
                             Rectangle()
-                                .fill(barGray)
-                                .frame(width: geo.size.width * progress, height: 2)
+                                .fill(trackGray)
+                                .frame(height: 2)
+                            GeometryReader { barGeo in
+                                Rectangle()
+                                    .fill(barGray)
+                                    .frame(width: barGeo.size.width * progress, height: 2)
+                            }
+                            .frame(height: 2)
                         }
-                        .frame(height: 2)
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
+                    Spacer()
                 }
-                Spacer()
-            }
-            .animation(.easeInOut(duration: 0.25), value: progress)
+                .animation(.easeInOut(duration: 0.25), value: progress)
 
-            floatingBackButton
-                .padding(.leading, 14)
-                .padding(.top, 14)
-                .safeAreaPadding(.top)
+                floatingBackButton
+                    .padding(.leading, 14)
+                    .padding(.top, geo.safeAreaInsets.top + 14)
+            }
         }
+        .ignoresSafeArea()
         .onAppear {
             OrientationHelper.allowAllOrientations()
             model.onProgress = { value in
