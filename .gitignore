@@ -22,3 +22,8 @@ out/
 
 # XcodeGen 生成的工程（CI 中由 project.yml 生成）
 iBrowser.xcodeproj
+
+# 本地调试日志
+blog/
+blog.zip
+build.log
