@@ -63,7 +63,7 @@ enum LocalRadar {
             guard error == nil,
                   let http = response as? HTTPURLResponse,
                   (200...399).contains(http.statusCode),
-                  let raw = http.value(forHeaderField: "Set-Cookie")
+                  let raw = http.value(forHTTPHeaderField: "Set-Cookie")
             else {
                 finish(false)
                 return
