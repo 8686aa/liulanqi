@@ -8,8 +8,6 @@ on:
 jobs:
   build:
     name: Build unsigned .ipa
-    # macos-latest 指向 GitHub 当前稳定机型（Apple Silicon），免费账户最易分配到
-    # 若排队过久或机型不支持，可改为 macos-15 / macos-13
     runs-on: macos-latest
     timeout-minutes: 45
 
@@ -23,6 +21,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || brew upgrade xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate --spec project.yml
+          echo "=== generated files ==="
+          ls -la
+          xcodebuild -list -project iBrowser.xcodeproj
+
       - name: Select Xcode
         run: |
           set -e
@@ -34,10 +44,13 @@ jobs:
           fi
           xcodebuild -version
           xcodebuild -showsdks
+          echo "=== PROJECT LIST ==="
+          xcodebuild -list -project iBrowser.xcodeproj
 
       - name: Clean & Archive (no code signing)
+        id: archive
         run: |
-          set -o pipefail
+          set +e
           xcodebuild clean archive \
             -project iBrowser.xcodeproj \
             -scheme iBrowser \
@@ -49,7 +62,23 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="" \
-            2>&1 | tee "$RUNNER_TEMP/archive.log"
+            > "$RUNNER_TEMP/archive.log" 2>&1
+          EXITCODE=$?
+          echo "xcodebuild exit code: $EXITCODE"
+
+          echo "### xcodebuild 错误摘要" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|warning: .*deprecated|BUILD FAILED|Command PhaseScriptExecution|failed" "$RUNNER_TEMP/archive.log" | head -n 60 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          echo "--- errors (up to 40) ---"
+          grep -E "error:" "$RUNNER_TEMP/archive.log" | head -n 40 || true
+          echo "--- tail 60 ---"
+          tail -n 60 "$RUNNER_TEMP/archive.log" || true
+
+          if [ $EXITCODE -ne 0 ]; then
+            exit $EXITCODE
+          fi
 
       - name: Package Payload into unsigned IPA
         run: |
@@ -78,6 +107,11 @@ jobs:
           ls -lh "$GITHUB_WORKSPACE/out/"
           unzip -l "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" | head -n 20
           shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
+          echo "### IPA 产物" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "$GITHUB_WORKSPACE/out/" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

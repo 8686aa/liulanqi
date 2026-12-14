@@ -19,3 +19,6 @@ out/
 # Swift Package Manager
 .build/
 .swiftpm/
+
+# XcodeGen 生成的工程（CI 中由 project.yml 生成）
+iBrowser.xcodeproj
