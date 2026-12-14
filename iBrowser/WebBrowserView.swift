@@ -13,6 +13,9 @@ struct WebBrowserView: View {
     @State private var progress: Double = 0
     @State private var isLoading = true
 
+    private let trackGray = Color(red: 0.898, green: 0.898, blue: 0.906)
+    private let barGray = Color(red: 0.42, green: 0.42, blue: 0.44)
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             WebViewRepresentable(model: model, url: url)
@@ -21,9 +24,18 @@ struct WebBrowserView: View {
 
             VStack(spacing: 0) {
                 if isLoading && progress < 1 {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                        .tint(.accentColor)
+                    ZStack(alignment: .leading) {
+                        Rectangle()
+                            .fill(trackGray)
+                            .frame(height: 2)
+                        GeometryReader { geo in
+                            Rectangle()
+                                .fill(barGray)
+                                .frame(width: geo.size.width * progress, height: 2)
+                        }
+                        .frame(height: 2)
+                    }
+                    .transition(.opacity)
                 }
                 Spacer()
             }
@@ -35,7 +47,6 @@ struct WebBrowserView: View {
                 .safeAreaPadding(.top)
         }
         .onAppear {
-            // 允许旋转到横屏
             OrientationHelper.allowAllOrientations()
             model.onProgress = { value in
                 progress = value
@@ -54,15 +65,15 @@ struct WebBrowserView: View {
             dismiss()
         } label: {
             Image(systemName: "chevron.left")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 40, height: 40)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(red: 0.25, green: 0.25, blue: 0.27))
+                .frame(width: 38, height: 38)
                 .background(.ultraThinMaterial)
                 .clipShape(Circle())
                 .overlay(
-                    Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    Circle().strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 2)
+                .shadow(color: .black.opacity(0.14), radius: 6, x: 0, y: 2)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("返回")
@@ -84,9 +95,9 @@ struct WebViewRepresentable: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.isOpaque = false
-        webView.backgroundColor = .systemBackground
-        webView.scrollView.backgroundColor = .systemBackground
+        webView.isOpaque = true
+        webView.backgroundColor = .white
+        webView.scrollView.backgroundColor = .white
 
         model.webView = webView
         model.load(url)
