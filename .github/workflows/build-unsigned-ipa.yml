@@ -8,8 +8,10 @@ on:
 jobs:
   build:
     name: Build unsigned .ipa
-    runs-on: macos-latest
-    timeout-minutes: 45
+    # macos-13 = Intel x86_64 机型。ARM(Apple Silicon) 池子长期容量告警、排队极长，
+    # Intel 池竞争小得多。macOS 最低支持到 13 的 Xcode 15.x，足够本项目使用。
+    runs-on: macos-13
+    timeout-minutes: 30
 
     steps:
       - name: Runner info
@@ -21,10 +23,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
+      - name: Select Xcode
         run: |
-          brew install xcodegen || brew upgrade xcodegen
-          xcodegen --version
+          set -e
+          echo "Installed Xcode:"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install XcodeGen (prebuilt binary)
+        run: |
+          set -euo pipefail
+          # 不走 brew：brew 在 macOS runner 上要更新索引，耗时 1-2 分钟
+          # 直接下载官方预编译产物，几秒完成
+          URL="https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"
+          echo "downloading $URL"
+          curl -fsSL -o /tmp/xcodegen.zip "$URL"
+          ls -lh /tmp/xcodegen.zip
+          mkdir -p /tmp/xcodegen-bin
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-bin
+          echo "--- extracted ---"
+          find /tmp/xcodegen-bin -maxdepth 3 -type f | head -20
+          BIN="$(find /tmp/xcodegen-bin -type f -name xcodegen -perm -u+x | head -n 1)"
+          if [ -z "$BIN" ]; then
+            BIN="$(find /tmp/xcodegen-bin -type f -name xcodegen | head -n 1)"
+          fi
+          if [ -z "$BIN" ]; then
+            echo "ERROR: xcodegen binary not found in archive"
+            exit 1
+          fi
+          echo "found binary: $BIN"
+          chmod +x "$BIN"
+          mkdir -p "$HOME/.local/bin"
+          cp "$BIN" "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xcodegen" --version
 
       - name: Generate Xcode project
         run: |
@@ -41,20 +78,6 @@ jobs:
           fi
           echo "=== generated ==="
           ls -la
-          xcodebuild -list -project iBrowser.xcodeproj
-
-      - name: Select Xcode
-        run: |
-          set -e
-          echo "Installed Xcode:"
-          ls -d /Applications/Xcode*.app 2>/dev/null || true
-          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
-          if [ -n "$LATEST_XCODE" ]; then
-            sudo xcode-select -s "$LATEST_XCODE"
-          fi
-          xcodebuild -version
-          xcodebuild -showsdks
-          echo "=== PROJECT LIST ==="
           xcodebuild -list -project iBrowser.xcodeproj
 
       - name: Clean & Archive (no code signing)
@@ -78,7 +101,7 @@ jobs:
 
           echo "### xcodebuild 错误摘要" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -E "error:|warning: .*deprecated|BUILD FAILED|Command PhaseScriptExecution|failed" "$RUNNER_TEMP/archive.log" | head -n 60 >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E "error:|BUILD FAILED|Command PhaseScriptExecution|failed" "$RUNNER_TEMP/archive.log" | head -n 60 >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
           echo "--- errors (up to 40) ---"
@@ -136,5 +159,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: ${{ runner.temp }}/archive.log
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/xcodegen.log
           if-no-files-found: ignore
