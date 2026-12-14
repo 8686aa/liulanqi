@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Combine
 
 /// 页面 2：全屏 WKWebView 浏览页面
 /// - 全屏显示，隐藏状态栏与导航栏

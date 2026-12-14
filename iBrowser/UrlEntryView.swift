@@ -4,7 +4,8 @@ import SwiftUI
 /// 设计：白底 + 灰阶，无彩色强调色
 struct UrlEntryView: View {
     @State private var input: String = ""
-    @State private var targetURL: URL?
+    @State private var showBrowser = false
+    @State private var currentURL: URL?
     @State private var showError = false
     @State private var errorText = ""
     @FocusState private var focused: Bool
@@ -16,90 +17,85 @@ struct UrlEntryView: View {
     private let textSecondary = Color(red: 0.56, green: 0.56, blue: 0.58)
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                bg.ignoresSafeArea()
+        ZStack {
+            bg.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    Spacer().frame(height: 72)
+            VStack(spacing: 0) {
+                Spacer().frame(height: 72)
 
-                    // 标题区
-                    VStack(spacing: 10) {
-                        Text("浏览器")
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(textPrimary)
-                            .tracking(-0.5)
+                VStack(spacing: 10) {
+                    Text("浏览器")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(textPrimary)
+                        .tracking(-0.5)
 
-                        Text("输入网址并全屏浏览")
-                            .font(.system(size: 14))
-                            .foregroundStyle(textSecondary)
-                    }
-
-                    Spacer().frame(height: 52)
-
-                    // 输入区
-                    VStack(spacing: 12) {
-                        HStack(spacing: 10) {
-                            TextField("example.com", text: $input)
-                                .font(.system(size: 16))
-                                .foregroundStyle(textPrimary)
-                                .keyboardType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled(true)
-                                .submitLabel(.go)
-                                .focused($focused)
-                                .onSubmit(open)
-
-                            if !input.isEmpty {
-                                Button {
-                                    input = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(lineGray)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 52)
-                        .background(fieldBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(focused ? textSecondary : Color.clear, lineWidth: 1)
-                        )
-                        .animation(.easeOut(duration: 0.15), value: focused)
-
-                        Button(action: open) {
-                            Text("访问")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(canOpen ? textPrimary : lineGray)
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canOpen)
-                    }
-                    .padding(.horizontal, 28)
-
-                    Spacer()
+                    Text("输入网址并全屏浏览")
+                        .font(.system(size: 14))
+                        .foregroundStyle(textSecondary)
                 }
-            }
-            .navigationDestination(item: $targetURL) { url in
-                WebBrowserView(url: url)
-                    .ignoresSafeArea()
-                    .toolbar(.hidden, for: .navigationBar)
-            }
-            .alert("网址无效", isPresented: $showError) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(errorText)
+
+                Spacer().frame(height: 52)
+
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        TextField("example.com", text: $input)
+                            .font(.system(size: 16))
+                            .foregroundStyle(textPrimary)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                            .submitLabel(.go)
+                            .focused($focused)
+                            .onSubmit(open)
+
+                        if !input.isEmpty {
+                            Button {
+                                input = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(lineGray)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
+                    .background(fieldBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(focused ? textSecondary : Color.clear, lineWidth: 1)
+                    )
+                    .animation(.easeOut(duration: 0.15), value: focused)
+
+                    Button(action: open) {
+                        Text("访问")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(canOpen ? textPrimary : lineGray)
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canOpen)
+                }
+                .padding(.horizontal, 28)
+
+                Spacer()
             }
         }
-        .tint(textPrimary)
+        .fullScreenCover(isPresented: $showBrowser) {
+            if let url = currentURL {
+                WebBrowserView(url: url)
+            }
+        }
+        .alert("网址无效", isPresented: $showError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorText)
+        }
     }
 
     private var canOpen: Bool {
@@ -113,20 +109,23 @@ struct UrlEntryView: View {
             showError = true
             return
         }
-        targetURL = url
+        currentURL = url
+        showBrowser = true
     }
 
     /// 补全协议头并校验
     private func normalize(_ raw: String) -> URL? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if !text.lowercased().hasPrefix("http://") && !text.lowercased().hasPrefix("https://") {
+        let lower = text.lowercased()
+        if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
             text = "https://" + text
         }
         guard let url = URL(string: text),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              url.host != nil
+              let host = url.host,
+              !host.isEmpty
         else { return nil }
         return url
     }

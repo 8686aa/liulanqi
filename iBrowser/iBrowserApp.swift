@@ -7,7 +7,6 @@ struct iBrowserApp: App {
     var body: some Scene {
         WindowGroup {
             UrlEntryView()
-                .preferredColorScheme(nil)
         }
     }
 }
