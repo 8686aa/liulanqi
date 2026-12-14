@@ -8,21 +8,26 @@ on:
 jobs:
   build:
     name: Build unsigned .ipa
-    # macos-13 = Intel(x86_64) 机型，GitHub 免费账户可用性最好
-    # 备选：macos-14 / macos-15（Apple Silicon）
-    runs-on: macos-13
-    timeout-minutes: 40
+    # macos-latest 指向 GitHub 当前稳定机型（Apple Silicon），免费账户最易分配到
+    # 若排队过久或机型不支持，可改为 macos-15 / macos-13
+    runs-on: macos-latest
+    timeout-minutes: 45
 
     steps:
+      - name: Runner info
+        run: |
+          echo "runner OS: $RUNNER_OS"
+          echo "runner arch: $RUNNER_ARCH"
+          sw_vers
+
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
           set -e
-          echo "Available Xcode installations:"
+          echo "Installed Xcode:"
           ls -d /Applications/Xcode*.app 2>/dev/null || true
-          # 优先用本机最新可用的 Xcode
           LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
           if [ -n "$LATEST_XCODE" ]; then
             sudo xcode-select -s "$LATEST_XCODE"
@@ -53,14 +58,13 @@ jobs:
           APP="$ARCHIVE/Products/Applications/iBrowser.app"
 
           if [ ! -d "$APP" ]; then
-            echo "❌ iBrowser.app not found in archive"
+            echo "ERROR: iBrowser.app not found in archive"
             ls -R "$ARCHIVE/Products" || true
             exit 1
           fi
 
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP" "$RUNNER_TEMP/Payload/"
-          # 确保未签名：清掉任何残留签名
           rm -rf "$RUNNER_TEMP/Payload/iBrowser.app/_CodeSignature"
 
           cd "$RUNNER_TEMP"
