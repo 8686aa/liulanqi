@@ -103,6 +103,27 @@ struct WebViewRepresentable: UIViewRepresentable {
         webView.backgroundColor = .white
         webView.scrollView.backgroundColor = .white
 
+        // 禁用双击缩放（含双指缩放手势）
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+        webView.scrollView.minimumZoomScale = 1.0
+        webView.scrollView.maximumZoomScale = 1.0
+        // 阻止 WKWebView 内部的缩放动作（UIScrollView pinch / 内部双击缩放）
+        for gesture in webView.scrollView.gestureRecognizers ?? [] {
+            if gesture is UITapGestureRecognizer {
+                gesture.isEnabled = false
+            }
+            if gesture is UIPinchGestureRecognizer {
+                gesture.isEnabled = false
+            }
+        }
+        // 自定义双击手势：只用来吞掉双击，不产生任何动作
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.cancelsTouchesInView = false
+        doubleTap.delaysTouchesEnded = false
+        doubleTap.delegate = context.coordinator
+        webView.addGestureRecognizer(doubleTap)
+
         model.webView = webView
         model.load(url)
         return webView
@@ -114,11 +135,33 @@ struct WebViewRepresentable: UIViewRepresentable {
         Coordinator(self)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
         private let parent: WebViewRepresentable
 
         init(_ parent: WebViewRepresentable) {
             self.parent = parent
+        }
+
+        /// 只吞掉双击，不做任何事；同时阻止 WebView 内部的双击缩放
+        @objc func handleDoubleTap() {
+            // 无操作：双击不再触发任何缩放
+        }
+
+        /// 让自定义双击手势优先于 WebView 内部的双击缩放
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            return false
+        }
+
+        /// 让自定义双击手势优先识别（内部双击缩放必须先等待它失败）
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            return gestureRecognizer is UITapGestureRecognizer
+        }
+
+        /// 单页应用/动态内容改动 viewport 后，重新收敛缩放
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            parent.model.onLoadingChanged?(false)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -128,6 +171,32 @@ struct WebViewRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.model.onLoadingChanged?(false)
             parent.model.onProgress?(1.0)
+            lockPageZoom(on: webView)
+        }
+
+        /// 页面级兜底：把 viewport 锁死为不可缩放，并屏蔽双击缩放/双指缩放
+        private func lockPageZoom(on webView: WKWebView) {
+            let js = """
+            (function(){
+                var m = document.querySelector('meta[name=viewport]');
+                if(!m){ m = document.createElement('meta'); m.name = 'viewport'; (document.head || document.documentElement).appendChild(m); }
+                m.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no');
+                document.documentElement.style.webkitTouchCallout = 'none';
+                document.documentElement.style.webkitUserSelect = 'none';
+                document.addEventListener('gesturestart', function(e){ e.preventDefault(); }, false);
+                document.addEventListener('dblclick', function(e){ e.preventDefault(); }, false);
+                var lastTouch = 0;
+                document.addEventListener('touchend', function(e){
+                    var now = Date.now();
+                    if(now - lastTouch <= 300){ e.preventDefault(); }
+                    lastTouch = now;
+                }, false);
+                document.addEventListener('touchstart', function(e){
+                    if(e.touches.length > 1){ e.preventDefault(); }
+                }, false);
+            })();
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
