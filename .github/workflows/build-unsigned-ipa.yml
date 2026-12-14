@@ -1,157 +1,66 @@
-name: Build Unsigned IPA
+name: build-unsigned-ipa
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
+    tags: ["v*"]
   workflow_dispatch:
 
-jobs:
-  build:
-    name: Build unsigned .ipa
-    # macos-13 = Intel x86_64 机型。ARM(Apple Silicon) 池子长期容量告警、排队极长，
-    # Intel 池竞争小得多。macOS 最低支持到 13 的 Xcode 15.x，足够本项目使用。
-    runs-on: macos-13
-    timeout-minutes: 30
+permissions:
+  contents: write
 
+jobs:
+  ipa:
+    runs-on: macos-latest
     steps:
-      - name: Runner info
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
         run: |
-          echo "runner OS: $RUNNER_OS"
-          echo "runner arch: $RUNNER_ARCH"
+          xcodebuild -version
           sw_vers
 
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Select Xcode
-        run: |
-          set -e
-          echo "Installed Xcode:"
-          ls -d /Applications/Xcode*.app 2>/dev/null || true
-          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
-          if [ -n "$LATEST_XCODE" ]; then
-            sudo xcode-select -s "$LATEST_XCODE"
-          fi
-          xcodebuild -version
-          xcodebuild -showsdks
-
-      - name: Install XcodeGen (prebuilt binary)
-        run: |
-          set -euo pipefail
-          # 不走 brew：brew 在 macOS runner 上要更新索引，耗时 1-2 分钟
-          # 直接下载官方预编译产物，几秒完成
-          URL="https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"
-          echo "downloading $URL"
-          curl -fsSL -o /tmp/xcodegen.zip "$URL"
-          ls -lh /tmp/xcodegen.zip
-          mkdir -p /tmp/xcodegen-bin
-          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen-bin
-          echo "--- extracted ---"
-          find /tmp/xcodegen-bin -maxdepth 3 -type f | head -20
-          BIN="$(find /tmp/xcodegen-bin -type f -name xcodegen -perm -u+x | head -n 1)"
-          if [ -z "$BIN" ]; then
-            BIN="$(find /tmp/xcodegen-bin -type f -name xcodegen | head -n 1)"
-          fi
-          if [ -z "$BIN" ]; then
-            echo "ERROR: xcodegen binary not found in archive"
-            exit 1
-          fi
-          echo "found binary: $BIN"
-          chmod +x "$BIN"
-          mkdir -p "$HOME/.local/bin"
-          cp "$BIN" "$HOME/.local/bin/xcodegen"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/xcodegen" --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: |
-          set +e
-          xcodegen generate --spec project.yml 2>&1 | tee "$RUNNER_TEMP/xcodegen.log"
-          GEN_EXIT=${PIPESTATUS[0]}
-          echo "xcodegen exit: $GEN_EXIT"
-          echo "### XcodeGen 输出" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 40 "$RUNNER_TEMP/xcodegen.log" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          if [ $GEN_EXIT -ne 0 ]; then
-            exit $GEN_EXIT
-          fi
-          echo "=== generated ==="
-          ls -la
-          xcodebuild -list -project iBrowser.xcodeproj
+        run: xcodegen generate --spec project.yml
 
-      - name: Clean & Archive (no code signing)
-        id: archive
+      - name: Build unsigned .app
         run: |
-          set +e
-          xcodebuild clean archive \
+          set -o pipefail
+          xcodebuild \
             -project iBrowser.xcodeproj \
             -scheme iBrowser \
             -configuration Release \
             -sdk iphoneos \
-            -archivePath "$RUNNER_TEMP/iBrowser.xcarchive" \
-            -destination "generic/platform=iOS" \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
-            DEVELOPMENT_TEAM="" \
-            > "$RUNNER_TEMP/archive.log" 2>&1
-          EXITCODE=$?
-          echo "xcodebuild exit code: $EXITCODE"
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ENABLE_BITCODE=NO \
+            build 2>&1 | tee build.log
 
-          echo "### xcodebuild 错误摘要" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          grep -E "error:|BUILD FAILED|Command PhaseScriptExecution|failed" "$RUNNER_TEMP/archive.log" | head -n 60 >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-          echo "--- errors (up to 40) ---"
-          grep -E "error:" "$RUNNER_TEMP/archive.log" | head -n 40 || true
-          echo "--- tail 60 ---"
-          tail -n 60 "$RUNNER_TEMP/archive.log" || true
-
-          if [ $EXITCODE -ne 0 ]; then
-            exit $EXITCODE
-          fi
-
-      - name: Package Payload into unsigned IPA
+      - name: Package Payload/*.ipa
         run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/iBrowser.xcarchive"
-          APP="$ARCHIVE/Products/Applications/iBrowser.app"
+          APP="build/Build/Products/Release-iphoneos/iBrowser.app"
+          test -d "$APP" || { echo "app not found"; exit 1; }
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          rm -rf out/Payload/iBrowser.app/_CodeSignature
+          cd out
+          zip -qry "iBrowser-unsigned.ipa" Payload
+          ls -lh iBrowser-unsigned.ipa
+          shasum -a 256 iBrowser-unsigned.ipa | tee iBrowser-unsigned.ipa.sha256
 
-          if [ ! -d "$APP" ]; then
-            echo "ERROR: iBrowser.app not found in archive"
-            ls -R "$ARCHIVE/Products" || true
-            exit 1
-          fi
-
-          mkdir -p "$RUNNER_TEMP/Payload"
-          cp -R "$APP" "$RUNNER_TEMP/Payload/"
-          rm -rf "$RUNNER_TEMP/Payload/iBrowser.app/_CodeSignature"
-
-          cd "$RUNNER_TEMP"
-          rm -f iBrowser-unsigned.ipa
-          zip -qr iBrowser-unsigned.ipa Payload
-
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          mv iBrowser-unsigned.ipa "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
-
-          echo "=== result ==="
-          ls -lh "$GITHUB_WORKSPACE/out/"
-          unzip -l "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" | head -n 20
-          shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
-          echo "### IPA 产物" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          ls -lh "$GITHUB_WORKSPACE/out/" >> "$GITHUB_STEP_SUMMARY"
-          shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: iBrowser-unsigned-ipa
-          path: out/iBrowser-unsigned.ipa
-          retention-days: 30
+          path: |
+            out/iBrowser-unsigned.ipa
+            out/iBrowser-unsigned.ipa.sha256
           if-no-files-found: error
 
       - name: Upload build log on failure
@@ -159,7 +68,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: |
-            ${{ runner.temp }}/archive.log
-            ${{ runner.temp }}/xcodegen.log
+          path: build.log
           if-no-files-found: ignore
+
+      - name: Attach to release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/iBrowser-unsigned.ipa
+            out/iBrowser-unsigned.ipa.sha256
+          generate_release_notes: true
