@@ -8,8 +8,10 @@ on:
 jobs:
   build:
     name: Build unsigned .ipa
-    runs-on: macos-14
-    timeout-minutes: 30
+    # macos-13 = Intel(x86_64) 机型，GitHub 免费账户可用性最好
+    # 备选：macos-14 / macos-15（Apple Silicon）
+    runs-on: macos-13
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -17,7 +19,14 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_15.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          set -e
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          # 优先用本机最新可用的 Xcode
+          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
           xcodebuild -version
           xcodebuild -showsdks
 
@@ -35,31 +44,33 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="" \
-            | tee "$RUNNER_TEMP/archive.log"
-          echo "--- archive log tail ---"
-          tail -n 40 "$RUNNER_TEMP/archive.log"
+            2>&1 | tee "$RUNNER_TEMP/archive.log"
 
       - name: Package Payload into unsigned IPA
         run: |
           set -euo pipefail
           ARCHIVE="$RUNNER_TEMP/iBrowser.xcarchive"
-          if [ ! -d "$ARCHIVE/Products/Applications/iBrowser.app" ]; then
+          APP="$ARCHIVE/Products/Applications/iBrowser.app"
+
+          if [ ! -d "$APP" ]; then
             echo "❌ iBrowser.app not found in archive"
             ls -R "$ARCHIVE/Products" || true
             exit 1
           fi
 
           mkdir -p "$RUNNER_TEMP/Payload"
-          cp -R "$ARCHIVE/Products/Applications/iBrowser.app" "$RUNNER_TEMP/Payload/"
-          # 确保未签名：移除任何残留签名目录
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          # 确保未签名：清掉任何残留签名
           rm -rf "$RUNNER_TEMP/Payload/iBrowser.app/_CodeSignature"
 
           cd "$RUNNER_TEMP"
           rm -f iBrowser-unsigned.ipa
           zip -qr iBrowser-unsigned.ipa Payload
+
           mkdir -p "$GITHUB_WORKSPACE/out"
           mv iBrowser-unsigned.ipa "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
 
+          echo "=== result ==="
           ls -lh "$GITHUB_WORKSPACE/out/"
           unzip -l "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" | head -n 20
           shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
@@ -77,6 +88,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: |
-            ${{ runner.temp }}/archive.log
+          path: ${{ runner.temp }}/archive.log
           if-no-files-found: ignore
