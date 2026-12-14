@@ -1,0 +1,159 @@
+import SwiftUI
+import WebKit
+
+/// 页面 2：全屏 WKWebView 浏览页面
+/// - 全屏显示，隐藏状态栏与导航栏
+/// - 支持横屏（由 Info.plist 的 UISupportedInterfaceOrientations 放开）
+/// - 左上角悬浮按钮返回页面 1
+struct WebBrowserView: View {
+    let url: URL
+
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model = WebViewModel()
+    @State private var progress: Double = 0
+    @State private var isLoading = true
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            WebViewRepresentable(model: model, url: url)
+                .ignoresSafeArea()
+                .statusBarHidden(true)
+
+            VStack(spacing: 0) {
+                if isLoading && progress < 1 {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .tint(.accentColor)
+                }
+                Spacer()
+            }
+            .animation(.easeInOut(duration: 0.25), value: progress)
+
+            floatingBackButton
+                .padding(.leading, 14)
+                .padding(.top, 14)
+                .safeAreaPadding(.top)
+        }
+        .onAppear {
+            // 允许旋转到横屏
+            OrientationHelper.allowAllOrientations()
+            model.onProgress = { value in
+                progress = value
+            }
+            model.onLoadingChanged = { loading in
+                isLoading = loading
+            }
+        }
+        .onDisappear {
+            OrientationHelper.lockPortrait()
+        }
+    }
+
+    private var floatingBackButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(.ultraThinMaterial)
+                .clipShape(Circle())
+                .overlay(
+                    Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("返回")
+    }
+}
+
+/// WKWebView 的 SwiftUI 包装
+struct WebViewRepresentable: UIViewRepresentable {
+    @ObservedObject var model: WebViewModel
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
+
+        model.webView = webView
+        model.load(url)
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let parent: WebViewRepresentable
+
+        init(_ parent: WebViewRepresentable) {
+            self.parent = parent
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            parent.model.onLoadingChanged?(true)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            parent.model.onLoadingChanged?(false)
+            parent.model.onProgress?(1.0)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            parent.model.onLoadingChanged?(false)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            parent.model.onLoadingChanged?(false)
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            parent.model.onProgress?(webView.estimatedProgress)
+        }
+
+        /// target="_blank" 等新窗口在同一个 WebView 中打开，避免全屏页面被打断
+        func webView(_ webView: WKWebView,
+                     createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let requestURL = navigationAction.request.url {
+                webView.load(URLRequest(url: requestURL))
+            }
+            return nil
+        }
+    }
+}
+
+/// 网页加载模型
+final class WebViewModel: NSObject, ObservableObject {
+    weak var webView: WKWebView?
+    var onProgress: ((Double) -> Void)?
+    var onLoadingChanged: ((Bool) -> Void)?
+    private var observation: NSKeyValueObservation?
+
+    func load(_ url: URL) {
+        guard let webView else { return }
+        observation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+            DispatchQueue.main.async {
+                self?.onProgress?(wv.estimatedProgress)
+            }
+        }
+        webView.load(URLRequest(url: url))
+    }
+}

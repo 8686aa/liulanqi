@@ -1,0 +1,82 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned .ipa
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_15.4.app || sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Clean & Archive (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild clean archive \
+            -project iBrowser.xcodeproj \
+            -scheme iBrowser \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/iBrowser.xcarchive" \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            | tee "$RUNNER_TEMP/archive.log"
+          echo "--- archive log tail ---"
+          tail -n 40 "$RUNNER_TEMP/archive.log"
+
+      - name: Package Payload into unsigned IPA
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/iBrowser.xcarchive"
+          if [ ! -d "$ARCHIVE/Products/Applications/iBrowser.app" ]; then
+            echo "❌ iBrowser.app not found in archive"
+            ls -R "$ARCHIVE/Products" || true
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$ARCHIVE/Products/Applications/iBrowser.app" "$RUNNER_TEMP/Payload/"
+          # 确保未签名：移除任何残留签名目录
+          rm -rf "$RUNNER_TEMP/Payload/iBrowser.app/_CodeSignature"
+
+          cd "$RUNNER_TEMP"
+          rm -f iBrowser-unsigned.ipa
+          zip -qr iBrowser-unsigned.ipa Payload
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          mv iBrowser-unsigned.ipa "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
+
+          ls -lh "$GITHUB_WORKSPACE/out/"
+          unzip -l "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa" | head -n 20
+          shasum -a 256 "$GITHUB_WORKSPACE/out/iBrowser-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iBrowser-unsigned-ipa
+          path: out/iBrowser-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
